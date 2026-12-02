@@ -3,6 +3,8 @@ import os
 import re
 import shutil
 import subprocess
+import time
+import tempfile
 from pathlib import Path
 
 
@@ -241,14 +243,13 @@ def set_brightness(level):
     return "Яркость установлена: " + str(level)
 
 def toggle_wifi(state):
-    """Включает или выключает Wi-Fi через Termux:API."""
-    if isinstance(state, str):
-        state = state.strip().lower() in ("true", "on", "1")
+    """Включает или выключает Wi-Fi только при строгом bool-аргументе."""
     if not isinstance(state, bool):
-        raise ValueError("state: true или false.")
+        raise ValueError("state должен быть true или false.")
     api = find_command("termux-wifi-enable")
     run_command([api, "true" if state else "false"], timeout=5)
     return "Wi-Fi " + ("включен" if state else "выключен") + "."
+
 
 def set_volume(stream, level):
     """Громкость потока через Termux:API (0-15)."""
@@ -278,9 +279,73 @@ def notify_user(text):
     return "Уведомление показано."
 
 def listen_voice():
-    """Голосовой ввод: возвращает распознанный текст."""
-    api = find_command("termux-speech-to-text")
-    return run_command([api], timeout=60).strip() or "(Ничего не распознано)"
+    """Записывает русскую речь и распознаёт её локально через whisper.cpp."""
+    duration = 6
+
+    mic = find_command("termux-microphone-record")
+    ffmpeg = find_command("ffmpeg")
+    whisper = find_command(
+        "whisper-cli",
+        str(Path.home() / "whisper.cpp/build/bin/whisper-cli")
+    )
+    model = Path.home() / "whisper.cpp/models/ggml-base.bin"
+
+    if not model.is_file():
+        raise RuntimeError("Не найдена модель Whisper: " + str(model))
+
+    with tempfile.TemporaryDirectory(prefix="dan-voice-") as temp:
+        audio = Path(temp) / "recording.m4a"
+        wav = Path(temp) / "recording.wav"
+        output_prefix = Path(temp) / "transcription"
+
+        result = subprocess.run(
+            [mic, "-f", str(audio), "-l", str(duration)],
+            capture_output=True, text=True, timeout=10
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Не удалось включить микрофон: " +
+                (result.stderr or result.stdout).strip()
+            )
+
+        time.sleep(duration + 1)
+
+        if not audio.is_file() or audio.stat().st_size < 1000:
+            raise RuntimeError("Микрофон не создал аудиозапись.")
+
+        result = subprocess.run(
+            [
+                ffmpeg, "-y", "-i", str(audio),
+                "-ar", "16000", "-ac", "1",
+                "-c:a", "pcm_s16le", str(wav)
+            ],
+            capture_output=True, text=True, timeout=30
+        )
+        if result.returncode != 0 or not wav.is_file():
+            raise RuntimeError("Не удалось преобразовать аудиозапись.")
+
+        result = subprocess.run(
+            [
+                whisper, "-m", str(model), "-f", str(wav),
+                "-l", "ru", "-t", "2", "-nt",
+                "-otxt", "-of", str(output_prefix)
+            ],
+            capture_output=True, text=True, timeout=90
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Ошибка Whisper: " + (result.stderr or result.stdout).strip()[-1000:]
+            )
+
+        text_file = Path(str(output_prefix) + ".txt")
+        if not text_file.is_file():
+            raise RuntimeError("Whisper не создал файл с распознанным текстом.")
+
+        recognized = text_file.read_text(encoding="utf-8").strip()
+        if not recognized:
+            return "(Ничего не распознано)"
+
+        return recognized
 
 
 def execute(name, args):

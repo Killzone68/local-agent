@@ -578,4 +578,6 @@ if __name__ == "__main__":
     log("DAN starting")
     print("DAN запущен: http://127.0.0.1:8090")
     print("База DAN:", DB)
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+server.socket.setsockopt(__import__('socket').SOL_SOCKET, __import__('socket').SO_REUSEADDR, 1)
+server.serve_forever()

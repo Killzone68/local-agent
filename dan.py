@@ -4,6 +4,7 @@ import subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tools import handle_tool_command, tools_help
+from android_tools import execute as android_execute
 
 ROOT = Path.home() / "DAN"
 DB = ROOT / "data" / "dan.db"
@@ -235,6 +236,86 @@ MODEL_TOOLS = [
 ]
 
 
+ANDROID_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "set_brightness",
+            "description": "Установить яркость экрана устройства. level: целое число 0-255.",
+            "parameters": {
+                "type": "object",
+                "properties": {"level": {"type": "integer", "description": "Яркость от 0 до 255"}},
+                "required": ["level"],
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "toggle_wifi",
+            "description": "Включить или выключить Wi-Fi на устройстве пользователя.",
+            "parameters": {
+                "type": "object",
+                "properties": {"state": {"type": "boolean", "description": "true - включить, false - выключить"}},
+                "required": ["state"],
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_volume",
+            "description": "Установить громкость потока: music, ring, alarm, system, notification. level: 0-15.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "stream": {"type": "string", "enum": ["music", "ring", "alarm", "system", "notification"]},
+                    "level": {"type": "integer", "description": "Громкость от 0 до 15"}
+                },
+                "required": ["stream", "level"],
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "speak_text",
+            "description": "Произнести указанный текст вслух через динамик устройства.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "Текст для озвучивания"}},
+                "required": ["text"],
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notify_user",
+            "description": "Показать короткое всплывающее уведомление (Toast) поверх экрана.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "Текст уведомления"}},
+                "required": ["text"],
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "listen_voice",
+            "description": "Голосовой ввод: открывает окно диктовки и возвращает распознанный текст пользователя. Вызывай, когда пользователь просит послушать его или продиктовать.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False}
+        }
+    }
+]
+MODEL_TOOLS.extend(ANDROID_TOOLS)
+
 def execute_model_tool(call):
     try:
         if not isinstance(call, dict):
@@ -297,7 +378,7 @@ def execute_model_tool(call):
             command = "/file " + operation + " " + path.strip() + " :: " + content
 
         else:
-            return "Ошибка: инструмент не разрешён."
+            return android_execute(name, args)
 
         result = handle_tool_command(command)
         return str(result) if result is not None else "Инструмент не вернул результат."
@@ -336,6 +417,12 @@ def chat(user_text):
 - git_info: чтение состояния Git.
 - create_file: создание новых файлов в workspace.
 - write_file: запись и перезапись файлов в workspace.
+- set_brightness: изменение яркости экрана (0-255).
+- toggle_wifi: включение и выключение Wi-Fi.
+- set_volume: громкость потоков music/ring/alarm/system (0-15).
+- speak_text: озвучивание ответа вслух.
+- notify_user: всплывающее уведомление на экране.
+- listen_voice: голосовой ввод пользователя (диктовка).
 
 Для работы с файлами используй соответствующие инструменты.
 Перед перезаписью существующего файла учитывай запрос пользователя.

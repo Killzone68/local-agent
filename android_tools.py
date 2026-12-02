@@ -229,6 +229,60 @@ def open_settings(section):
     return "Запрос открытия настроек отправлен: " + section + "\n" + output
 
 
+def set_brightness(level):
+    """Устанавливает яркость экрана через Termux:API."""
+    if level != "auto":
+        if not isinstance(level, int) or isinstance(level, bool):
+            raise ValueError("Яркость: целое число 0-255 или 'auto'.")
+        if not 0 <= level <= 255:
+            raise ValueError("Яркость: целое число 0-255 или 'auto'.")
+    api = find_command("termux-brightness")
+    run_command([api, str(level)], timeout=5)
+    return "Яркость установлена: " + str(level)
+
+def toggle_wifi(state):
+    """Включает или выключает Wi-Fi через Termux:API."""
+    if isinstance(state, str):
+        state = state.strip().lower() in ("true", "on", "1")
+    if not isinstance(state, bool):
+        raise ValueError("state: true или false.")
+    api = find_command("termux-wifi-enable")
+    run_command([api, "true" if state else "false"], timeout=5)
+    return "Wi-Fi " + ("включен" if state else "выключен") + "."
+
+def set_volume(stream, level):
+    """Громкость потока через Termux:API (0-15)."""
+    allowed = ("music", "ring", "alarm", "system", "notification")
+    if stream not in allowed:
+        raise ValueError("Поток: " + ", ".join(allowed))
+    if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 15:
+        raise ValueError("Громкость: целое число 0-15.")
+    api = find_command("termux-volume")
+    run_command([api, stream, str(level)], timeout=5)
+    return "Громкость " + stream + " = " + str(level)
+
+def speak_text(text):
+    """Озвучивает текст системным TTS (не блокируя агента)."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Текст: непустая строка.")
+    api = find_command("termux-tts-speak")
+    subprocess.Popen([api, text.strip()])
+    return "Текст передан в TTS."
+
+def notify_user(text):
+    """Показывает всплывающее уведомление Toast."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Текст: непустая строка.")
+    api = find_command("termux-toast")
+    run_command([api, text.strip()], timeout=5)
+    return "Уведомление показано."
+
+def listen_voice():
+    """Голосовой ввод: возвращает распознанный текст."""
+    api = find_command("termux-speech-to-text")
+    return run_command([api], timeout=60).strip() or "(Ничего не распознано)"
+
+
 def execute(name, args):
     if not isinstance(args, dict):
         return "Ошибка: аргументы должны быть объектом."
@@ -257,6 +311,24 @@ def execute(name, args):
 
         if name == "open_settings":
             return open_settings(args.get("section"))
+
+        if name == "set_brightness":
+            return set_brightness(args.get("level"))
+
+        if name == "toggle_wifi":
+            return toggle_wifi(args.get("state"))
+
+        if name == "set_volume":
+            return set_volume(args.get("stream"), args.get("level"))
+
+        if name == "speak_text":
+            return speak_text(args.get("text"))
+
+        if name == "notify_user":
+            return notify_user(args.get("text"))
+
+        if name == "listen_voice":
+            return listen_voice()
 
         return "Ошибка: неизвестный Android-инструмент."
 

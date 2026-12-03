@@ -1,0 +1,38 @@
+{
+  "project": "DAN",
+  "schema_version": 1,
+  "device": {
+    "model": "Samsung Galaxy S25 FE",
+    "device_code": "SM-S731B",
+    "android": "17",
+    "one_ui": "9.0",
+    "root": false
+  },
+  "model": {
+    "selected": "Qwen3-1.7B-Q4_K_M.gguf",
+    "path": "~/models/Qwen3-1.7B-Q4_K_M.gguf",
+    "previous_models_are_not_active": true,
+    "do_not_switch_without_user_approval": true
+  },
+  "llama_server": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "context": 2048,
+    "parallel": 1,
+    "threads": 4,
+    "threads_batch": 4,
+    "gpu_layers": 0
+  },
+  "dan_server": {
+    "host": "127.0.0.1",
+    "port": 8090
+  },
+  "rules": [
+    "Этот файл является основным источником сведений о конфигурации DAN.",
+    "Не определять активную модель по старым сообщениям или наличию GGUF-файла.",
+    "Активную модель проверять по аргументам реально работающего llama-server.",
+    "Если активную модель проверить невозможно, сообщать об этом прямо.",
+    "Не менять выбранную модель и параметры запуска без разрешения пользователя.",
+    "Не считать наличие файла модели доказательством её использования."
+  ]
+}

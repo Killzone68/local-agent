@@ -1,0 +1,236 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+ROOT="$HOME/DAN"
+LLAMA="$HOME/llama.cpp/build/bin/llama-server"
+MODEL="$HOME/models/Qwen3-1.7B-Q4_K_M.gguf"
+PYTHON="$(command -v python)"
+RUN="$ROOT/run"
+LOG="$ROOT/logs"
+
+mkdir -p "$RUN" "$LOG"
+
+llama_pid() {
+    for p in $(pgrep -f 'llama-server' 2>/dev/null); do
+        [ -r "/proc/$p/cmdline" ] || continue
+        cmd=$(tr '\0' ' ' < "/proc/$p/cmdline")
+        case "$cmd" in
+            *"$LLAMA"*"$MODEL"*) echo "$p"; return ;;
+        esac
+    done
+}
+
+dan_pid() {
+    for p in $(pgrep -f 'python.*dan.py' 2>/dev/null); do
+        [ -r "/proc/$p/cmdline" ] || continue
+        cmd=$(tr '\0' ' ' < "/proc/$p/cmdline")
+        cwd=$(readlink "/proc/$p/cwd" 2>/dev/null)
+        if [[ "$cmd" == *"dan.py"* && "$cwd" == "$ROOT" ]]; then
+            echo "$p"
+            return
+        fi
+    done
+}
+
+llama_ok() {
+    curl -fsS --max-time 2 http://127.0.0.1:8080/health 2>/dev/null |
+        grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'
+}
+
+dan_ok() {
+    result=$(curl -fsS --max-time 2 http://127.0.0.1:8090/health 2>/dev/null) || return 1
+    echo "$result" | grep -q '"dan"[[:space:]]*:[[:space:]]*true' &&
+    echo "$result" | grep -q '"model"[[:space:]]*:[[:space:]]*true'
+}
+
+start_service() {
+    if [ ! -x "$LLAMA" ] || [ ! -f "$MODEL" ]; then
+        echo "ОШИБКА: не найдена llama-server или модель."
+        return 1
+    fi
+
+    LPID=$(llama_pid)
+
+    if ! llama_ok; then
+        if [ -n "$LPID" ]; then
+            echo "llama-server уже запущен, но API не отвечает."
+            echo "Проверь logs/llama-server.log"
+            return 1
+        fi
+
+        echo "Запускаю Qwen3-1.7B..."
+        nohup "$LLAMA" \
+            -m "$MODEL" \
+            -c 2048 \
+            -np 1 \
+            -t 4 \
+            -tb 4 \
+            -ngl 0 \
+            --host 127.0.0.1 \
+            --port 8080 \
+            > "$LOG/llama-server.log" 2>&1 < /dev/null &
+
+        LPID=$!
+        echo "$LPID" > "$RUN/llama.pid"
+
+        ready=0
+        for i in $(seq 1 90); do
+            if llama_ok; then ready=1; break; fi
+            sleep 1
+        done
+
+        if [ "$ready" -ne 1 ]; then
+            echo "ОШИБКА: модель не ответила за 90 секунд."
+            tail -15 "$LOG/llama-server.log"
+            return 1
+        fi
+    fi
+
+    LPID=$(llama_pid)
+    [ -z "$LPID" ] || echo "$LPID" > "$RUN/llama.pid"
+    echo "Модель готова."
+
+    DPID=$(dan_pid)
+
+    if dan_ok; then
+        DPID=$(dan_pid)
+        [ -z "$DPID" ] || echo "$DPID" > "$RUN/dan.pid"
+        echo "DAN уже работает."
+        return 0
+    fi
+
+    if [ -n "$DPID" ]; then
+        echo "DAN уже запущен, но API не отвечает."
+        echo "Не запускаю второй экземпляр."
+        return 1
+    fi
+
+    echo "Запускаю DAN..."
+    cd "$ROOT" || return 1
+    nohup "$PYTHON" -u dan.py \
+        > "$LOG/dan-startup.log" 2>&1 < /dev/null &
+
+    DPID=$!
+    echo "$DPID" > "$RUN/dan.pid"
+
+    for i in $(seq 1 30); do
+        if dan_ok; then
+            echo "DAN готов."
+            echo "$DPID" > "$RUN/dan.pid"
+            return 0
+        fi
+        sleep 1
+    done
+
+    echo "ОШИБКА: DAN не ответил за 30 секунд."
+    tail -15 "$LOG/dan-startup.log"
+    return 1
+}
+
+stop_one() {
+    label="$1"
+    pid="$2"
+
+    [ -n "$pid" ] || {
+        echo "$label: процесс не найден."
+        return
+    }
+
+    echo "Останавливаю $label (PID $pid)..."
+    kill -TERM "$pid" 2>/dev/null
+
+    for i in $(seq 1 10); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        case "$label" in
+            llama-server) current=$(llama_pid) ;;
+            DAN) current=$(dan_pid) ;;
+        esac
+        if [ "$current" = "$pid" ]; then
+            kill -KILL "$pid" 2>/dev/null
+        fi
+    fi
+}
+
+stop_service() {
+    DPID=$(dan_pid)
+    LPID=$(llama_pid)
+
+    stop_one "DAN" "$DPID"
+    stop_one "llama-server" "$LPID"
+
+    rm -f "$RUN/dan.pid" "$RUN/llama.pid"
+    echo "Остановка завершена. Данные и модель сохранены."
+}
+
+status_service() {
+    DPID=$(dan_pid)
+    LPID=$(llama_pid)
+
+    echo "========== DAN STATUS =========="
+    if dan_ok; then
+        echo "DAN API:       OK"
+    else
+        echo "DAN API:       НЕ ОТВЕЧАЕТ"
+    fi
+    echo "DAN PID:       ${DPID:-нет}"
+
+    if llama_ok; then
+        echo "Модель API:    OK"
+    else
+        echo "Модель API:    НЕ ОТВЕЧАЕТ"
+    fi
+    echo "llama PID:     ${LPID:-нет}"
+
+    echo
+    echo "========== MEMORY =========="
+    grep -E 'MemAvailable|MemFree|SwapFree' /proc/meminfo
+
+    echo
+    echo "========== PROCESS RAM =========="
+    for p in "$LPID" "$DPID"; do
+        if [ -n "$p" ] && [ -r "/proc/$p/status" ]; then
+            echo "PID $p:"
+            grep -E 'VmRSS|VmHWM|Threads' "/proc/$p/status"
+        fi
+    done
+
+    echo
+    echo "========== RECENT ERRORS =========="
+    tail -5 "$LOG/dan-startup.log" 2>/dev/null
+}
+
+COMMAND="$(basename "$0")"
+
+case "$COMMAND" in
+    dan-start) start_service ;;
+    dan-stop) stop_service ;;
+    dan-status) status_service ;;
+    dan-restart)
+        stop_service
+        sleep 2
+        start_service
+        ;;
+    danctl)
+        case "$1" in
+            start) start_service ;;
+            stop) stop_service ;;
+            status) status_service ;;
+            restart)
+                stop_service
+                sleep 2
+                start_service
+                ;;
+            *)
+                echo "Использование: danctl start|stop|status|restart"
+                exit 1
+                ;;
+        esac
+        ;;
+    *)
+        echo "Неизвестная команда: $COMMAND"
+        exit 1
+        ;;
+esac

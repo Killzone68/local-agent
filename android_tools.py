@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import time
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -103,41 +104,135 @@ def get_storage():
 
 
 def get_network():
-    command = find_command("termux-wifi-connectioninfo")
-    output = run_command([command])
+    def read_json_command(name):
+        try:
+            command = find_command(name)
+            output = run_command([command])
+            return json.loads(output)
+        except Exception as e:
+            return {"error": str(e)}
 
-    try:
-        data = json.loads(output)
-    except json.JSONDecodeError:
-        return output
+    wifi_raw = read_json_command("termux-wifi-connectioninfo")
+    mobile_raw = read_json_command("termux-telephony-deviceinfo")
 
-    return json.dumps(data, ensure_ascii=False, indent=2)
+    wifi_fields = (
+        "ssid", "ip", "frequency_mhz", "link_speed_mbps",
+        "rssi", "supplicant_state"
+    )
+    mobile_fields = (
+        "data_enabled", "data_activity", "data_state",
+        "phone_count", "phone_type", "network_operator_name",
+        "network_country_iso", "network_type", "network_roaming",
+        "sim_country_iso", "sim_operator_name", "sim_state"
+    )
+
+    wifi = (
+        {k: wifi_raw[k] for k in wifi_fields if k in wifi_raw}
+        if isinstance(wifi_raw, dict) else {"error": str(wifi_raw)}
+    )
+    mobile = (
+        {k: mobile_raw[k] for k in mobile_fields if k in mobile_raw}
+        if isinstance(mobile_raw, dict) else {"error": str(mobile_raw)}
+    )
+
+    result = {
+        "mobile_network": mobile,
+        "wifi": wifi
+    }
+    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 def get_app_list():
-    try:
-        command = find_command("termux-app-list")
-        output = run_command([command], 30)
-        data = json.loads(output)
+    pm = "/system/bin/pm"
 
-        if isinstance(data, dict):
-            data = data.get("apps", data.get("packages", []))
+    if not Path(pm).is_file():
+        pm = find_command("pm")
 
-        if not isinstance(data, list):
-            raise RuntimeError("Неизвестный формат списка приложений.")
+    output = run_command(
+        [pm, "list", "packages", "--user", "0", "-3"],
+        30
+    )
 
-        return data
+    return [
+        {"packageName": line.split(":", 1)[1].strip()}
+        for line in output.splitlines()
+        if line.startswith("package:")
+    ]
 
-    except Exception:
-        pm = find_command("pm", "/system/bin/pm")
-        output = run_command([pm, "list", "packages", "-3"], 30)
 
-        return [
-            {"packageName": line.replace("package:", "").strip()}
-            for line in output.splitlines()
-            if line.startswith("package:")
-        ]
-
+APP_LABELS = {
+    "ru.yandex.metro": "Яндекс Метро",
+    "com.sec.android.app.sbrowser": "Samsung Internet",
+    "ru.ozon.app.android": "Ozon",
+    "ru.yandex.translate": "Яндекс Переводчик",
+    "com.samsung.android.calendar": "Samsung Calendar",
+    "com.samsung.android.app.reminder": "Samsung Reminder",
+    "ai.perplexity.app.android": "Perplexity",
+    "com.tongyi.intl": "Qwen",
+    "com.jeyluta.timestampcamerafree": "Timestamp Camera",
+    "ru.ozon.fintech.finance": "Ozon Банк",
+    "com.adobe.reader": "Adobe Acrobat Reader",
+    "ru.sberbankmobile": "СберБанк Онлайн",
+    "com.github.android": "GitHub",
+    "com.samsung.android.app.tips": "Советы Samsung",
+    "com.samsung.android.email.provider": "Samsung Email",
+    "com.realme.link": "realme Link",
+    "com.adguard.android.contentblocker": "AdGuard",
+    "com.harman.ble.jbllink": "JBL Headphones",
+    "com.sec.android.app.music": "Samsung Music",
+    "com.openai.chatgpt": "ChatGPT",
+    "com.sec.android.app.voicenote": "Диктофон Samsung",
+    "com.vk.vkvideo": "VK Видео",
+    "com.termux": "Termux",
+    "com.avito.android": "Авито",
+    "com.arny.aipromptmaster": "AI Prompt Master",
+    "com.rockstar.gta3": "GTA III",
+    "com.supercell.clashofclans": "Clash of Clans",
+    "com.samsung.android.keyscafe": "Keys Cafe",
+    "com.example.lordfilm": "Lordfilm",
+    "ru.zdevs.zarchiver": "ZArchiver",
+    "com.vkontakte.android": "ВКонтакте",
+    "com.whatsapp": "WhatsApp",
+    "com.sec.android.app.popupcalculator": "Калькулятор Samsung",
+    "com.google.android.apps.docs": "Google Диск",
+    "com.anthropic.claude": "Claude",
+    "com.sony.songpal": "Sony Sound Connect",
+    "com.samsung.android.memoryguardian": "Memory Guardian",
+    "com.draco.ladb": "LADB",
+    "ru.yandex.yandexmaps": "Яндекс Карты",
+    "bin.mt.plus": "MT Manager",
+    "ru.beeline.services": "Мой Билайн",
+    "com.google.android.apps.authenticator2": "Google Authenticator",
+    "com.instagram.android": "Instagram",
+    "com.samsung.android.gallery.assistant.app": "Galaxy Enhance-X",
+    "com.BatteryPlusforGalaxy": "Battery Plus for Galaxy",
+    "com.tencent.ig": "PUBG Mobile",
+    "com.termux.boot": "Termux:Boot",
+    "com.samsung.android.app.memory": "Samsung Device Care",
+    "com.samsung.android.app.routineplus": "Modes and Routines",
+    "ai.qwenlm.chat.android": "Qwen",
+    "com.samsung.android.voc": "Samsung Members",
+    "com.sec.android.app.clockpackage": "Часы Samsung",
+    "com.termux.api": "Termux:API",
+    "com.samsung.android.app.cameraassistant": "Camera Assistant",
+    "com.samsung.android.app.notes": "Samsung Notes",
+    "com.vk.mail": "VK Почта",
+    "com.samsung.android.messaging": "Сообщения Samsung",
+    "com.wildberries.ru": "Wildberries",
+    "com.exteragram.messenger": "Exteragram",
+    "ua.itaysonlab.vkx": "VK X",
+    "com.samsung.android.soundassistant": "Sound Assistant",
+    "ru.yandex.taxi": "Яндекс Go",
+    "ru.fourpda.client": "4PDA",
+    "ru.fns.lkfl": "Налогоплательщик",
+    "com.samsung.systemui.lockstar": "LockStar",
+    "com.supercell.hayday": "Hay Day",
+    "com.samsung.android.game.gamehome": "Game Launcher",
+    "ru.dns.shop.android": "DNS",
+    "moe.shizuku.privileged.api": "Shizuku",
+    "ru.vk.store": "RuStore",
+    "com.samsung.android.goodlock": "Good Lock",
+}
 
 def list_apps():
     apps = get_app_list()
@@ -145,12 +240,22 @@ def list_apps():
 
     for app in apps[:150]:
         if isinstance(app, dict):
-            result.append({
-                "name": app.get("appName") or app.get("label") or "",
-                "package": app.get("packageName") or app.get("package") or "",
-            })
+            package = app.get("packageName") or app.get("package") or ""
+            original_name = app.get("appName") or app.get("label") or ""
         elif isinstance(app, str):
-            result.append({"package": app})
+            package = app
+            original_name = ""
+        else:
+            continue
+
+        if not package:
+            continue
+
+        name = APP_LABELS.get(package) or original_name
+        result.append({
+            "name": name,
+            "package": package,
+        })
 
     return json.dumps({
         "count": len(apps),
@@ -327,7 +432,7 @@ def listen_voice():
         result = subprocess.run(
             [
                 whisper, "-m", str(model), "-f", str(wav),
-                "-l", "ru", "-t", "2", "-nt",
+                "-l", "ru", "--prompt", "ДАН, привет. ДАН. Android, Termux, llama.cpp, Qwen.", "-t", "2", "-nt",
                 "-otxt", "-of", str(output_prefix)
             ],
             capture_output=True, text=True, timeout=90
@@ -346,6 +451,163 @@ def listen_voice():
             return "(Ничего не распознано)"
 
         return recognized
+
+
+# Состояние ручной голосовой записи DAN.
+_VOICE_SESSION_LOCK = threading.Lock()
+_VOICE_SESSION = None
+
+
+def start_voice_recording():
+    """Начинает запись без ограничения времени."""
+    global _VOICE_SESSION
+
+    with _VOICE_SESSION_LOCK:
+        if _VOICE_SESSION is not None:
+            raise RuntimeError("Запись уже идёт.")
+
+        mic = find_command("termux-microphone-record")
+        temp = tempfile.TemporaryDirectory(prefix="dan-push-")
+        audio = Path(temp.name) / "recording.m4a"
+
+        try:
+            result = subprocess.run(
+                [mic, "-f", str(audio), "-l", "0"],
+                capture_output=True, text=True, timeout=15
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "Не удалось начать запись: " +
+                    (result.stderr or result.stdout).strip()
+                )
+
+            _VOICE_SESSION = {
+                "temp": temp,
+                "audio": audio,
+                "mic": mic
+            }
+            return "Запись началась."
+        except Exception:
+            temp.cleanup()
+            raise
+
+
+def stop_voice_recording():
+    """Останавливает запись и распознаёт всю записанную речь."""
+    global _VOICE_SESSION
+    voice_t0 = time.perf_counter()
+    voice_stop_done = None
+    voice_ffmpeg_done = None
+    voice_whisper_done = None
+
+    with _VOICE_SESSION_LOCK:
+        session = _VOICE_SESSION
+        if session is None:
+            raise RuntimeError("Сейчас запись не выполняется.")
+
+        try:
+            mic = session["mic"]
+            audio = session["audio"]
+
+            result = subprocess.run(
+                [mic, "-q"],
+                capture_output=True, text=True, timeout=15
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "Не удалось остановить запись: " +
+                    (result.stderr or result.stdout).strip()
+                )
+
+            voice_stop_done = time.perf_counter()
+
+            # Даём Termux:API завершить запись и закрыть аудиофайл.
+            time.sleep(0.5)
+
+            if not audio.is_file() or audio.stat().st_size < 1000:
+                raise RuntimeError("Запись слишком короткая или пустая.")
+
+            ffmpeg = find_command("ffmpeg")
+            whisper = find_command(
+                "whisper-cli",
+                str(Path.home() / "whisper.cpp/build/bin/whisper-cli")
+            )
+            model = Path.home() / "whisper.cpp/models/ggml-base.bin"
+
+            if not model.is_file():
+                raise RuntimeError("Не найдена модель Whisper: " + str(model))
+
+            wav = audio.with_suffix(".wav")
+            output_prefix = audio.parent / "transcription"
+
+            result = subprocess.run(
+                [
+                    ffmpeg, "-y", "-i", str(audio),
+                    "-ar", "16000", "-ac", "1",
+                    "-c:a", "pcm_s16le", str(wav)
+                ],
+                capture_output=True, text=True, timeout=60
+            )
+            if result.returncode != 0 or not wav.is_file():
+                raise RuntimeError("Не удалось преобразовать аудиозапись.")
+
+            voice_ffmpeg_done = time.perf_counter()
+
+            result = subprocess.run(
+                [
+                    whisper, "-m", str(model), "-f", str(wav),
+                    "-l", "ru", "-t", "4", "-nt",
+                    "-otxt", "-of", str(output_prefix)
+                ],
+                capture_output=True, text=True, timeout=180
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "Ошибка Whisper: " +
+                    (result.stderr or result.stdout).strip()[-1000:]
+                )
+
+            voice_whisper_done = time.perf_counter()
+
+            text_file = Path(str(output_prefix) + ".txt")
+            if not text_file.is_file():
+                raise RuntimeError("Whisper не создал текстовый файл.")
+
+            recognized = text_file.read_text(encoding="utf-8").strip()
+            if not recognized:
+                raise RuntimeError("Речь не распознана.")
+
+            return recognized
+
+        finally:
+            try:
+                now = time.perf_counter()
+
+                def elapsed(value):
+                    return (
+                        f"{value - voice_t0:.2f}s"
+                        if value is not None else "failed"
+                    )
+
+                report = (
+                    time.strftime("%Y-%m-%d %H:%M:%S")
+                    + " stop=" + elapsed(voice_stop_done)
+                    + " ffmpeg=" + elapsed(voice_ffmpeg_done)
+                    + " whisper=" + elapsed(voice_whisper_done)
+                    + f" total={now - voice_t0:.2f}s"
+                )
+
+                with open(
+                    Path.home() / "DAN/logs/voice-performance.log",
+                    "a",
+                    encoding="utf-8"
+                ) as f:
+                    f.write(report + "\n")
+            except Exception:
+                pass
+
+            session["temp"].cleanup()
+            _VOICE_SESSION = None
 
 
 def execute(name, args):

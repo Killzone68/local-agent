@@ -33,3 +33,21 @@ venv/
 # Temporary files
 *.tmp
 .DS_Store
+
+# DAN local backups and snapshots
+backups/
+*.backup_*
+*.bak_*
+*.bak_*
+*.before-*
+*.pre-*
+*.old
+*.orig
+
+# Runtime files and local benchmark results
+run/
+*.pid
+
+# Local temporary files
+*.log
+*.patch
